@@ -4,6 +4,7 @@ local ui = require("ui")
 
 -- File and buffer picker --------------------------------------------------
 local active
+local file_state = {}
 
 local function selected(s)
     return api.nvim_win_get_cursor(s.win)[1]
@@ -62,9 +63,11 @@ local function draw(s)
     local lines = {}
     for _, item in ipairs(s.matches) do
         if s.kind == "buffers" then
+            local state = file_state[item.bufnr]
             lines[#lines + 1] = (item.bufnr == s.current and "> " or "  ")
                 .. string.format("%-" .. s.id_width .. "s  ", tostring(item.bufnr))
-                .. item.label .. (vim.bo[item.bufnr].modified and " [+]" or "")
+                .. item.label .. (state and state.missing and " [no file]" or "")
+                .. (api.nvim_buf_is_valid(item.bufnr) and vim.bo[item.bufnr].modified and " [+]" or "")
         else
             lines[#lines + 1] = "  " .. item.label
         end
@@ -73,6 +76,42 @@ local function draw(s)
     vim.bo[s.buf].modifiable = true
     api.nvim_buf_set_lines(s.buf, 0, -1, false, lines)
     vim.bo[s.buf].modifiable = false
+end
+
+local function check_file(buf, name)
+    local cached = file_state[buf]
+    if cached and cached.name == name and (not cached.checked or vim.uv.now() - cached.checked < 30000) then
+        return
+    end
+    local state = { name = name, missing = cached and cached.name == name and cached.missing or false }
+    file_state[buf] = state
+    vim.uv.fs_stat(name, vim.schedule_wrap(function(err)
+        if file_state[buf] ~= state then return end
+        state.checked = vim.uv.now()
+        local code = err and err:match("^([A-Z]+)")
+        local missing = code == "ENOENT" or code == "ENOTDIR"
+        if missing == state.missing then return end
+        state.missing = missing
+        if active and active.kind == "buffers" and api.nvim_buf_is_valid(active.buf) then draw(active) end
+    end))
+end
+
+local function collect_buffers(s)
+    local infos = vim.fn.getbufinfo({ buflisted = 1 })
+    -- Keep positions stable when switching files or reopening the picker.
+    table.sort(infos, function(a, b) return a.bufnr < b.bufnr end)
+    s.items, s.id_width = {}, 2
+    for _, info in ipairs(infos) do
+        s.id_width = math.max(s.id_width, #tostring(info.bufnr))
+        local label = info.name == "" and "[No Name]"
+            or vim.fn.fnamemodify(info.name, ":~:.")
+        if info.name ~= "" and vim.bo[info.bufnr].buftype == "" then
+            check_file(info.bufnr, info.name)
+        end
+        s.items[#s.items + 1] = {
+            bufnr = info.bufnr, label = label:gsub("[%z\1-\31\127]", " "),
+        }
+    end
 end
 
 local function refresh(s)
@@ -128,19 +167,7 @@ local function open_picker(kind, query)
         origin = api.nvim_get_current_win(), current = api.nvim_get_current_buf(),
         items = {}, matches = {}, id_width = 2, kind = kind,
     }
-    local infos = kind == "buffers" and vim.fn.getbufinfo({ buflisted = 1 }) or {}
-    -- Keep positions stable when switching files or reopening the picker.
-    table.sort(infos, function(a, b)
-        return a.bufnr < b.bufnr
-    end)
-    for _, info in ipairs(infos) do
-        s.id_width = math.max(s.id_width, #tostring(info.bufnr))
-        local label = info.name == "" and "[No Name]"
-            or vim.fn.fnamemodify(info.name, ":~:.")
-        s.items[#s.items + 1] = {
-            bufnr = info.bufnr, label = label:gsub("[%z\1-\31\127]", " "),
-        }
-    end
+    if kind == "buffers" then collect_buffers(s) end
     s.matches = s.items
     s.buf = api.nvim_create_buf(false, true)
     s.prompt = api.nvim_create_buf(false, true)
@@ -208,6 +235,28 @@ local function open_picker(kind, query)
         end)
     end
     s.group = api.nvim_create_augroup("PersonalBuffers", { clear = true })
+    if kind == "buffers" then
+        local function buffers_changed()
+            if s.refresh_pending then return end
+            s.refresh_pending = true
+            vim.schedule(function()
+                s.refresh_pending = false
+                if s.closed or not api.nvim_win_is_valid(s.win) or not api.nvim_win_is_valid(s.prompt_win) then return end
+                local row = selected(s)
+                local item = s.matches[row]
+                collect_buffers(s)
+                refresh(s)
+                for i, match in ipairs(s.matches) do
+                    if item and match.bufnr == item.bufnr then row = i; break end
+                end
+                api.nvim_win_set_cursor(s.win, { math.max(1, math.min(row, #s.matches)), 0 })
+            end)
+        end
+        api.nvim_create_autocmd({ "BufAdd", "BufDelete", "BufFilePost", "BufWritePost" }, {
+            group = s.group, callback = buffers_changed,
+        })
+        api.nvim_create_autocmd("OptionSet", { group = s.group, pattern = "buflisted", callback = buffers_changed })
+    end
     api.nvim_create_autocmd("InsertLeave", {
         group = s.group, buffer = s.prompt, callback = function()
             if not s.closed then api.nvim_set_current_win(s.win) end
@@ -279,152 +328,63 @@ local function setup_picker()
         end, { nargs = "*", desc = "Choose " .. kind })
     end
     local group = api.nvim_create_augroup("PersonalPicker", { clear = true })
+    api.nvim_create_autocmd({ "BufReadPost", "BufWritePost", "BufFilePost", "BufWipeout" }, {
+        group = group, callback = function(args) file_state[args.buf] = nil end,
+    })
     api.nvim_create_autocmd("VimLeavePre", { group = group, callback = function()
         if active then close(active) end
     end })
 end
 
--- File explorer and Git ---------------------------------------------------
+-- Directory browser -------------------------------------------------------
+local function close_explorer()
+    local origin = vim.w.explorer_origin
+    vim.w.explorer_origin = nil
+    if origin and origin.win ~= api.nvim_get_current_win() and api.nvim_win_is_valid(origin.win) then
+        api.nvim_win_close(0, false)
+        api.nvim_set_current_win(origin.win)
+        return
+    end
+    local buf = origin and origin.buf or vim.fn.bufnr("#")
+    if buf > 0 and api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype ~= "netrw" then
+        api.nvim_win_set_buf(0, buf)
+    else
+        vim.cmd.enew()
+    end
+end
+
 local function setup_files()
-    vim.pack.add({
-        "https://github.com/nvim-mini/mini.files",
-        "https://github.com/nvim-mini/mini-git",
-    })
-
-    local git_group = api.nvim_create_augroup("PersonalMiniGit", { clear = true })
-    api.nvim_create_autocmd("User", {
-        group = git_group,
-        pattern = "MiniGitUpdated",
-        callback = function(args)
-            local summary = vim.b[args.buf].minigit_summary or {}
-            local xy, mark = summary.status or "", ""
-            if xy == "??" then mark = "?"
-            elseif xy:find("U", 1, true) or xy == "AA" or xy == "DD" then mark = "U"
-            elseif xy:find("D", 1, true) then mark = "D"
-            elseif xy:find("A", 1, true) then mark = "A"
-            elseif xy:find("[MT]") then mark = "M"
-            elseif xy:find("[RC]") then mark = xy:match("[RC]")
-            end
-            vim.b[args.buf].minigit_summary_string = mark == "" and "" or (" [" .. mark .. "]")
-        end,
-    })
-    require("mini.git").setup()
-
-    local gs, diff_win
-    local function highlight_changes(enabled)
-        gs.toggle_linehl(enabled)
-        gs.toggle_deleted(enabled)
-    end
-    for key, direction in pairs({ n = "next", N = "prev" }) do
-        vim.keymap.set("n", key, function()
-            if diff_win and api.nvim_win_is_valid(diff_win)
-                and api.nvim_win_get_tabpage(diff_win) == api.nvim_get_current_tabpage()
-                and vim.b.gitsigns_status_dict then
-                return "<Cmd>Gitsigns nav_hunk " .. direction .. "<CR>"
-            end
-            return key
-        end, { expr = true, desc = "Navigate Git hunks or search matches" })
-    end
-    api.nvim_create_autocmd("WinClosed", {
-        group = git_group,
-        callback = function(args)
-            if tonumber(args.match) == diff_win then
-                diff_win = nil
-                highlight_changes(false)
-            end
-        end,
-    })
-    local building_list = false
-    vim.keymap.set("n", "<leader>g", function()
-        local list = vim.fn.getqflist({ title = 0, winid = 0 })
-        if list.title == "Git changed files" and list.winid ~= 0 then
-            vim.cmd.cclose()
-            return
-        end
-        if building_list then return end
-        if not gs then
-            vim.pack.add({ "https://github.com/lewis6991/gitsigns.nvim" })
-            gs = require("gitsigns")
-            gs.setup({ signcolumn = false, numhl = false, linehl = false })
-            vim.keymap.set("n", "<leader>G", gs.preview_hunk_inline, { desc = "Preview Git hunk inline" })
-        end
-        building_list = true
-        gs.setqflist("all", { open = false }, function(err)
-            building_list = false
-            if err then
-                vim.notify(tostring(err), vim.log.levels.ERROR)
-                return
-            end
-            local files, seen = {}, {}
-            for _, item in ipairs(vim.fn.getqflist()) do
-                if not seen[item.bufnr] then
-                    seen[item.bufnr] = true
-                    item.text = ""
-                    table.insert(files, item)
-                end
-            end
-            vim.fn.setqflist({}, "r", { title = "Git changed files", items = files })
-            vim.cmd.copen()
-            diff_win = vim.fn.getqflist({ winid = 0 }).winid
-            highlight_changes(true)
-        end)
-    end, { desc = "Toggle Git changed files" })
-
-    --> PlugIn: Mini.Files, vim-like keymap, and = to save changes
-    require("mini.files").setup({
-        mappings = {
-            go_in = "",
-            go_in_plus = "l",
-        },
-        windows = {
-            max_number = 3,
-            preview = true,
-            width_focus = 30,
-            width_nofocus = 30,
-            width_preview = 60,
-        },
-    })
-
-    local files_group = api.nvim_create_augroup("PersonalMiniFiles", { clear = true })
-    api.nvim_create_autocmd("User", {
-        group = files_group,
-        pattern = "MiniFilesWindowUpdate",
-        callback = function(args)
-            local win = args.data.win_id
-            local config = api.nvim_win_get_config(win)
-            config.height, config.border = math.min(config.height, 18), "rounded"
-            api.nvim_win_set_config(win, config)
-            vim.wo[win].number = false
-            vim.wo[win].relativenumber = false
-            vim.wo[win].signcolumn = "no"
-            vim.wo[win].statuscolumn = ""
-            vim.wo[win].winblend = 0
-        end,
-    })
-
-    api.nvim_create_autocmd("User", {
-        group = files_group,
-        pattern = "MiniFilesBufferCreate",
-        callback = function(args)
+    vim.g.netrw_sort_sequence = [[\/$,*]]
+    vim.pack.add({ "https://github.com/tpope/vim-eunuch" })
+    local group = api.nvim_create_augroup("PersonalNetrw", { clear = true })
+    api.nvim_create_autocmd("FileType", {
+        group = group, pattern = "netrw", callback = function(args)
+            local opts = { buffer = args.buf, remap = true, silent = true }
+            vim.keymap.set("n", "h", "-", opts)
+            vim.keymap.set("n", "l", "<CR>", opts)
+            vim.keymap.set("n", "=", "<C-l>", opts)
+            vim.keymap.set("n", "g?", "<F1>", opts)
+            vim.keymap.set("n", "@", function() vim.cmd.Explore(vim.fn.fnameescape(vim.fn.getcwd())) end, opts)
+            vim.keymap.set("n", "q", close_explorer, { buffer = args.buf, nowait = true, silent = true })
             vim.keymap.set("n", "L", function()
-                local entry = require("mini.files").get_fs_entry()
-                if not entry then
-                    vim.notify("Cursor is not on a valid file or directory", vim.log.levels.WARN)
-                    return
-                end
-                local _, err = vim.ui.open(entry.path)
-                if err then
-                    vim.notify(err, vim.log.levels.ERROR)
-                    return
-                end
-                require("mini.files").close()
-            end, { buffer = args.data.buf_id, desc = "Open with system default application and close explorer" })
+                if vim.fn.line(".") < (vim.w.netrw_bannercnt or 1) then return end
+                vim.cmd("normal x")
+                close_explorer()
+            end, opts)
         end,
     })
-
     vim.keymap.set("n", "<leader>e", function()
-        require("mini.files").open(api.nvim_buf_get_name(0))
-    end, { desc = "Open Mini.Files", })
+        if vim.bo.filetype == "netrw" then return close_explorer() end
+        local origin = { buf = api.nvim_get_current_buf(), win = api.nvim_get_current_win() }
+        local filename = vim.fn.expand("%:t")
+        vim.cmd.Explore()
+        if vim.bo.filetype == "netrw" then
+            vim.w.explorer_origin = origin
+            if filename ~= "" and vim.w.netrw_liststyle == 0 then
+                vim.fn.search([[^\V]] .. vim.fn.escape(filename, [[\]]) .. [[\m[*@]\=$]], "cw")
+            end
+        end
+    end, { desc = "Browse current file's directory" })
 
     vim.keymap.set("n", "<leader>E", function()
         vim.ui.open(vim.fn.getcwd())
@@ -606,6 +566,7 @@ end
 function M.setup()
     setup_picker()
     setup_files()
+    require("git-tools").setup()
     setup_quickfix()
 
     vim.keymap.set("n", "<leader>f", "<Cmd>Files<CR>", { desc = "Find files" })

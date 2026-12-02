@@ -2,7 +2,7 @@
 -- Leader = Space. Leader shortcuts use Normal mode unless noted.
 -- Space f/o       Find files / choose a buffer. Space / searches project text.
 -- Space s or S    List symbols in the current file.
--- Space e/E       Open MiniFiles / open the working directory in the system file manager.
+-- Space e/E       Browse the current file’s directory / open the working directory in the system file manager.
 -- Space g         Toggle changed files and inline diffs, including deleted lines. n/N jump between hunks.
 -- Space G         Preview the current hunk inline (available after the first Space g).
 -- Space h         Show hover docs. Space l/L shows line diagnostics / toggles the diagnostics list.
@@ -10,7 +10,9 @@
 -- Space y/d/p     Copy, cut or paste using the system clipboard (Normal and Visual modes).
 -- Ctrl-S saves; F2 opens completion; Ctrl-click opens a file; middle-click centers the cursor.
 -- Picker: / or i to filter, Up/Down to select, Enter to open, Ctrl-C to close. In Buffers, dd deletes.
--- Quickfix: :cn / :cp for next / previous, q to close. In MiniFiles, L opens the system default app.
+-- Quickfix: :cn / :cp for next / previous, q to close.
+-- Netrw: h/l up/open, L system app, q return, = refresh, @ working directory, g? help.
+-- Current file: :Rename new-name, :Move path, :Delete! (file and buffer).
 -- Surround: sa adds, sd deletes, sr replaces. Use b for Markdown bold (**text**).
 
 -- Startup and platform settings -------------------------------------------

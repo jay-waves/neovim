@@ -22,7 +22,7 @@ function M.setup()
         callback = function()
             local filetype = vim.bo.filetype
             -- Skip temporary and plugin UI buffers, which are not source files.
-            if vim.bo.buftype ~= "" or filetype == "qf" or filetype == "minifiles" or filetype == "fzf" then
+            if vim.bo.buftype ~= "" or filetype == "qf" or filetype == "netrw" or filetype == "fzf" then
                 return
             end
 

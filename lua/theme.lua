@@ -84,11 +84,6 @@ local function set_highlights()
     vim.api.nvim_set_hl(0, "GitSignsVirtLnum", { link = "LineNr" })
     vim.api.nvim_set_hl(0, "GitSignsChangeLn", { link = "GitSignsAddLn" })
 
-    for _, name in ipairs({ "MiniFilesNormal", "MiniFilesBorder", "MiniFilesTitle" }) do
-        vim.api.nvim_set_hl(0, name, { link = "Normal" })
-    end
-    vim.api.nvim_set_hl(0, "MiniFilesTitleFocused", { link = "Title" })
-
     local normal = hl("Normal")
     local accent = hl("Title").fg or hl("DiagnosticInfo").fg or normal.fg
     local muted = hl("Comment").fg or normal.fg
