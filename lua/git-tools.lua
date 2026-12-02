@@ -22,42 +22,6 @@ local function local_file(buf)
     if name ~= "" and not is_remote(name) then return name end
 end
 
-local function status_mark(xy)
-    if xy == "??" then return "?" end
-    if xy == "AA" or xy == "DD" or xy:find("U") then return "U" end
-    return xy:match("D") or xy:match("A") or (xy:match("[MT]") and "M") or xy:match("[RC]")
-end
-
-local function setup_status(group)
-    local pending = {}
-    local function refresh(args)
-        local buf = args.buf
-        local name = local_file(buf)
-        local token = {}
-        pending[buf] = name and token or nil
-        if not name then
-            vim.b[buf].file_git_status = nil
-            return
-        end
-        vim.defer_fn(function()
-            if pending[buf] ~= token then return end
-            vim.system({ "git", "--no-optional-locks", "--literal-pathspecs", "-C", vim.fs.dirname(name),
-                "status", "--porcelain=v1", "-z", "--", vim.fs.basename(name) }, { timeout = 5000 },
-                vim.schedule_wrap(function(result)
-                    if pending[buf] ~= token then return end
-                    pending[buf] = nil
-                    if not api.nvim_buf_is_valid(buf) or api.nvim_buf_get_name(buf) ~= name then return end
-                    local mark = result.code == 0 and status_mark(result.stdout:sub(1, 2))
-                    vim.b[buf].file_git_status = mark and (" [" .. mark .. "]") or nil
-                    vim.cmd.redrawstatus()
-                end))
-        end, 80)
-    end
-    api.nvim_create_autocmd({ "BufReadPost", "BufWritePost", "BufFilePost", "FocusGained" },
-        { group = group, callback = refresh })
-    api.nvim_create_autocmd("BufWipeout", { group = group, callback = function(args) pending[args.buf] = nil end })
-end
-
 -- Git C-quotes unusual pathnames in patch headers. Numstat's NUL-separated
 -- filenames are literal, including tabs and newlines.
 local function patch_path(header)
@@ -97,7 +61,6 @@ end
 
 function M.setup()
     local group = api.nvim_create_augroup("PersonalGit", { clear = true })
-    if vim.fn.executable("git") == 1 then setup_status(group) end
     local gs, diff_win, building_list
 
     local function attach(buf)

@@ -4,7 +4,7 @@ local ui = require("ui")
 
 -- File and buffer picker --------------------------------------------------
 local active
-local file_state = {}
+local file_checks = {}
 
 local function selected(s)
     return api.nvim_win_get_cursor(s.win)[1]
@@ -63,11 +63,11 @@ local function draw(s)
     local lines = {}
     for _, item in ipairs(s.matches) do
         if s.kind == "buffers" then
-            local state = file_state[item.bufnr]
+            local valid = api.nvim_buf_is_valid(item.bufnr)
             lines[#lines + 1] = (item.bufnr == s.current and "> " or "  ")
                 .. string.format("%-" .. s.id_width .. "s  ", tostring(item.bufnr))
-                .. item.label .. (state and state.missing and " [no file]" or "")
-                .. (api.nvim_buf_is_valid(item.bufnr) and vim.bo[item.bufnr].modified and " [+]" or "")
+                .. item.label .. (valid and vim.b[item.bufnr].file_missing_marker or "")
+                .. (valid and vim.bo[item.bufnr].modified and " [+]" or "")
         else
             lines[#lines + 1] = "  " .. item.label
         end
@@ -78,21 +78,38 @@ local function draw(s)
     vim.bo[s.buf].modifiable = false
 end
 
-local function check_file(buf, name)
-    local cached = file_state[buf]
-    if cached and cached.name == name and (not cached.checked or vim.uv.now() - cached.checked < 30000) then
-        return
-    end
-    local state = { name = name, missing = cached and cached.name == name and cached.missing or false }
-    file_state[buf] = state
-    vim.uv.fs_stat(name, vim.schedule_wrap(function(err)
-        if file_state[buf] ~= state then return end
-        state.checked = vim.uv.now()
+local function mark_missing(buf, missing)
+    local marker = missing and " [!]" or nil
+    if vim.b[buf].file_missing_marker == marker then return end
+    vim.b[buf].file_missing_marker = marker
+    vim.cmd.redrawstatus()
+    if active and active.kind == "buffers" and api.nvim_buf_is_valid(active.buf) then draw(active) end
+end
+
+local function file_path(buf)
+    if vim.bo[buf].buftype ~= "" then return end
+    local name = api.nvim_buf_get_name(buf)
+    if name ~= "" and not name:match("^%a[%w+.-]+://") then return name end
+end
+
+local function check_file(buf)
+    local name = file_path(buf)
+    if not name then return end
+    local previous = file_checks[buf]
+    local same_path = previous and previous.name == name
+    local state = { name = name, existed = same_path and previous.existed }
+    file_checks[buf] = state
+    if not same_path then mark_missing(buf, false) end
+    vim.uv.fs_stat(name, vim.schedule_wrap(function(err, stat)
+        if file_checks[buf] ~= state then return end
+        if file_path(buf) ~= name then return end
+        if stat then
+            state.existed = stat.type ~= "directory"
+            mark_missing(buf, false)
+            return
+        end
         local code = err and err:match("^([A-Z]+)")
-        local missing = code == "ENOENT" or code == "ENOTDIR"
-        if missing == state.missing then return end
-        state.missing = missing
-        if active and active.kind == "buffers" and api.nvim_buf_is_valid(active.buf) then draw(active) end
+        if state.existed and (code == "ENOENT" or code == "ENOTDIR") then mark_missing(buf, true) end
     end))
 end
 
@@ -105,9 +122,6 @@ local function collect_buffers(s)
         s.id_width = math.max(s.id_width, #tostring(info.bufnr))
         local label = info.name == "" and "[No Name]"
             or vim.fn.fnamemodify(info.name, ":~:.")
-        if info.name ~= "" and vim.bo[info.bufnr].buftype == "" then
-            check_file(info.bufnr, info.name)
-        end
         s.items[#s.items + 1] = {
             bufnr = info.bufnr, label = label:gsub("[%z\1-\31\127]", " "),
         }
@@ -328,8 +342,26 @@ local function setup_picker()
         end, { nargs = "*", desc = "Choose " .. kind })
     end
     local group = api.nvim_create_augroup("PersonalPicker", { clear = true })
-    api.nvim_create_autocmd({ "BufReadPost", "BufWritePost", "BufFilePost", "BufWipeout" }, {
-        group = group, callback = function(args) file_state[args.buf] = nil end,
+    api.nvim_create_autocmd("BufEnter", {
+        group = group, callback = function(args) check_file(args.buf) end,
+    })
+    api.nvim_create_autocmd({ "BufReadPost", "BufWritePost" }, {
+        group = group, callback = function(args)
+            local name = file_path(args.buf)
+            if not name then return end
+            file_checks[args.buf] = { name = name, existed = true }
+            mark_missing(args.buf, false)
+        end,
+    })
+    api.nvim_create_autocmd("BufFilePost", {
+        group = group, callback = function(args)
+            file_checks[args.buf] = nil
+            mark_missing(args.buf, false)
+            check_file(args.buf)
+        end,
+    })
+    api.nvim_create_autocmd("BufWipeout", {
+        group = group, callback = function(args) file_checks[args.buf] = nil end,
     })
     api.nvim_create_autocmd("VimLeavePre", { group = group, callback = function()
         if active then close(active) end

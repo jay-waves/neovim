@@ -185,7 +185,7 @@ end
 local function setup_statusline()
     vim.o.laststatus = 3
     vim.o.showmode = false
-    vim.o.statusline = " %#StatusLineMode#%{mode()}%*  %<%f%( %m%r%)%{get(b:, 'file_git_status', '')} (%{len(filter(getbufinfo(), 'v:val.listed'))})%= %y  %l:%v  %p%% "
+    vim.o.statusline = " %#StatusLineMode#%{mode()}%*  %<%f%{get(b:, 'file_missing_marker', '')}%( %m%r%) (%{len(filter(getbufinfo(), 'v:val.listed'))})%= %y  %l:%v  %p%% "
     local group = api.nvim_create_augroup("PersonalStatusline", { clear = true })
     local function redraw()
         vim.schedule(function() vim.cmd.redrawstatus() end)
