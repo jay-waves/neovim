@@ -1,7 +1,8 @@
-# Compatible with Windows PowerShell 5.1 and PowerShell 7; requires git.
+# Compatible with Windows PowerShell 5.1 and PowerShell 7; requires Git and Go.
 & {
     $ErrorActionPreference = 'Stop'
     $null = Get-Command git -CommandType Application -ErrorAction Stop
+    $go = Get-Command go.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
     $appName = if ($env:NVIM_APPNAME) { $env:NVIM_APPNAME } else { 'nvim' }
     if ($appName -in '.', '..' -or $appName.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or $appName -match '[/\\]') {
         throw 'NVIM_APPNAME must be a directory name.'
@@ -21,6 +22,30 @@
         if ($LASTEXITCODE -ne 0) { throw "git clone failed ($LASTEXITCODE)." }
         if (-not (Test-Path -LiteralPath (Join-Path $checkout 'init.lua') -PathType Leaf)) {
             throw 'Downloaded configuration is missing init.lua.'
+        }
+        $finderDir = Join-Path $checkout 'finder'
+        $savedToolchain = $env:GOTOOLCHAIN
+        $savedGoOS = $env:GOOS
+        $savedGoArch = $env:GOARCH
+        Push-Location -LiteralPath $finderDir
+        try {
+            $env:GOTOOLCHAIN = 'local'
+            $hostArch = & $go.Source env GOHOSTARCH
+            if ($LASTEXITCODE -ne 0 -or -not $hostArch) {
+                throw "Cannot identify the local Go architecture ($LASTEXITCODE)."
+            }
+            $env:GOOS = 'windows'
+            $env:GOARCH = $hostArch
+            & $go.Source build -o finder.exe .
+            if ($LASTEXITCODE -ne 0) {
+                throw "Failed to build finder with the local Go toolchain ($LASTEXITCODE)."
+            }
+        }
+        finally {
+            Pop-Location
+            $env:GOTOOLCHAIN = $savedToolchain
+            $env:GOOS = $savedGoOS
+            $env:GOARCH = $savedGoArch
         }
         if (Test-Path -LiteralPath $target) {
             $backup = $target + '.backup.' + (Get-Date -Format 'yyyyMMddHHmmss') + '.' + [guid]::NewGuid().ToString('N')

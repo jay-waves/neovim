@@ -9,10 +9,9 @@
 -- Space w         Next window. Space Space returns to the previous buffer.
 -- Space y/d/p     Copy, cut or paste using the system clipboard (Normal and Visual modes).
 -- Ctrl-S saves; F2 opens completion; Ctrl-click opens a file; middle-click centers the cursor.
--- Picker: / or i to filter, Up/Down to select, Enter to open, Ctrl-C to close. In Buffers, dd deletes.
+-- Picker: Up/Down to select, Enter to open, Esc to close. Buffers: / or i to filter, Tab to leave input, dd to delete.
 -- Quickfix: :cn / :cp for next / previous, q to close.
--- Netrw: h/l up/open, L system app, q return, = refresh, @ working directory, g? help.
--- Current file: :Rename new-name, :Move path, :Delete! (file and buffer).
+-- Explorer: Enter opens, Space selects, r renames, o creates, dd cuts, yy copies, p pastes.
 -- Surround: sa adds, sd deletes, sr replaces. Use b for Markdown bold (**text**).
 
 -- Startup and platform settings -------------------------------------------
@@ -64,6 +63,15 @@ vim.opt.expandtab = true
 vim.opt.ignorecase = true
 vim.opt.smartcase = true
 
+vim.api.nvim_create_autocmd("BufEnter", {
+    group = vim.api.nvim_create_augroup("PersonalChecktime", { clear = true }),
+    callback = function(args)
+        if vim.bo[args.buf].buftype == "" and vim.api.nvim_buf_get_name(args.buf) ~= "" then
+            vim.cmd(args.buf .. "checktime")
+        end
+    end,
+})
+
 vim.keymap.set("n", "j", "gj")
 vim.keymap.set("n", "k", "gk")
 
@@ -102,7 +110,13 @@ vim.pack.add({
 })
 
 require("ui").setup()
-require("finder").setup()
+vim.g.loaded_netrwPlugin = 1
+require("cmdline").setup()
+require("quickfix").setup()
+require("buffer_picker").setup()
+require("symbols_picker").setup()
+require("finder_tui").setup()
+require("git").setup()
 
 vim.opt.showtabline = 0
 

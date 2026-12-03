@@ -57,10 +57,6 @@
       "rev": "8ce3ae1d08b822be00d97cf7229a7dfa862c17dd",
       "src": "https://github.com/cvigilv/patana.nvim"
     },
-    "vim-eunuch": {
-      "rev": "929490937745cd96130d3e7948f762f0aa403314",
-      "src": "https://github.com/tpope/vim-eunuch"
-    },
     "vim-fugitive": {
       "rev": "3b753cf8c6a4dcde6edee8827d464ba9b8c4a6f0",
       "src": "https://github.com/tpope/vim-fugitive"

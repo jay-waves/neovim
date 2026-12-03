@@ -60,7 +60,7 @@ function M.setup()
                 auto_show = false,
                 border = "rounded",
                 scrollbar = false,
-                cmdline_position = require("ui").menu_position,
+                cmdline_position = require("cmdline").menu_position,
             },
 
             ghost_text = {

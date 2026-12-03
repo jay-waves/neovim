@@ -23,3 +23,7 @@ Sessionx.vim
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Finder build output
+/finder/finder
+/finder/finder.exe

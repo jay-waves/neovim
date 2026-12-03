@@ -1,0 +1,101 @@
+local M = {}
+local api = vim.api
+local quickfix = require("quickfix")
+
+local function symbol_text(info)
+    local entries = vim.fn.getqflist({ id = info.id, items = 0 }).items
+    local max_line, max_col = 0, 0
+    for _, item in ipairs(entries) do
+        max_line = math.max(max_line, item.lnum)
+        max_col = math.max(max_col, item.col)
+    end
+    local format = string.format("%%%dd:%%%dd  %%s", #tostring(max_line), #tostring(max_col))
+    local lines = {}
+    for i = info.start_idx, info.end_idx do
+        local item = entries[i]
+        lines[#lines + 1] = string.format(format, item.lnum, item.col, item.text)
+    end
+    return lines
+end
+
+local function treesitter_items(buf)
+    local lang = vim.treesitter.language.get_lang(vim.bo[buf].filetype)
+    assert(lang, "No Tree-sitter language for this buffer")
+    local ok, parser = pcall(vim.treesitter.get_parser, buf, lang)
+    assert(ok and parser, "Tree-sitter parser unavailable; install it with :TSInstall " .. lang)
+    local query = vim.treesitter.query.get(lang, "locals")
+    assert(query, "No Tree-sitter locals query for " .. lang)
+    local items, seen = {}, {}
+    for _, tree in ipairs(parser:parse()) do
+        local root = tree:root()
+        local scopes = {}
+        for id, node in query:iter_captures(root, buf, 0, -1) do
+            if query.captures[id] == "local.scope" and node:id() ~= root:id() then
+                scopes[node:id()] = true
+            end
+        end
+        for id, node in query:iter_captures(root, buf, 0, -1) do
+            local capture = query.captures[id]
+            if capture == "local.definition" or capture:match("^local%.definition%.") then
+                -- Associated receivers are references, not additional declarations.
+                if capture ~= "local.definition.associated" then
+                    local row, col = node:range()
+                    local key = row .. ":" .. col
+                    if not seen[key] then
+                        seen[key] = true
+                        local kind = capture:match("^local%.definition%.(.+)$") or "definition"
+                        local depth, ancestor = 0, node:parent()
+                        local section_heading = kind == "heading" and (lang == "markdown" or lang == "typst")
+                        while ancestor do
+                            if section_heading and ancestor:type() == "section" then
+                                depth = depth + 1
+                            elseif not section_heading and scopes[ancestor:id()] then
+                                local name = ancestor:field("name")[1]
+                                if not name or name:id() ~= node:id() then depth = depth + 1 end
+                            end
+                            ancestor = ancestor:parent()
+                        end
+                        -- The nearest section belongs to the heading itself.
+                        if section_heading then depth = math.max(0, depth - 1) end
+                        local label = vim.treesitter.get_node_text(node, buf)
+                        if lang == "typst" and section_heading then
+                            label = label:gsub("^=+%s*", "")
+                        end
+                        items[#items + 1] = { bufnr = buf, lnum = row + 1, col = col + 1,
+                            text = string.rep("    ", depth) .. "[" .. kind .. "] " .. label }
+                    end
+                end
+            end
+        end
+    end
+    table.sort(items, function(a, b) return a.lnum < b.lnum or (a.lnum == b.lnum and a.col < b.col) end)
+    return items
+end
+
+
+local function open_symbols(query)
+    local ok, items = pcall(treesitter_items, api.nvim_get_current_buf())
+    if not ok then
+        vim.notify(tostring(items), vim.log.levels.ERROR)
+        return
+    end
+    if query ~= "" then
+        local needle = query:lower()
+        items = vim.tbl_filter(function(item)
+            return item.text:lower():find(needle, 1, true) ~= nil
+        end, items)
+    end
+    quickfix.show({ title = "Symbols", items = items, quickfixtextfunc = symbol_text }, "No symbols found")
+end
+
+function M.setup()
+    for _, name in ipairs({ "Symbols", "TreeSitter" }) do
+        api.nvim_create_user_command(name, function(args) open_symbols(args.args) end,
+            { nargs = "*", desc = "List Treesitter symbols in quickfix (optional text filter)" })
+    end
+    for _, key in ipairs({ "<leader>s", "<leader>S" }) do
+        vim.keymap.set("n", key, "<Cmd>Symbols<CR>", { desc = "Show Treesitter symbols" })
+    end
+end
+
+return M
