@@ -1,4 +1,5 @@
 local M = {}
+local api = vim.api
 
 local themes = {
     flexoki = {
@@ -99,6 +100,39 @@ local function set_highlights()
     set_hl("BlinkCmpLabelDescription", { fg = muted })
 end
 
+local function setup_statusline()
+    vim.o.laststatus = 3
+    vim.o.showmode = false
+    vim.o.statusline = " %#StatusLineMode#%{mode()}%*  %<%f%( %m%r%) (%{len(filter(getbufinfo(), 'v:val.listed'))})%= %y  %l:%v  %p%% "
+    local group = api.nvim_create_augroup("PersonalStatusline", { clear = true })
+    local function redraw()
+        vim.schedule(function() vim.cmd.redrawstatus() end)
+    end
+    api.nvim_create_autocmd({ "ModeChanged", "BufAdd", "BufDelete" }, {
+        group = group, callback = redraw,
+    })
+    api.nvim_create_autocmd("OptionSet", {
+        group = group, pattern = "buflisted", callback = redraw,
+    })
+end
+
+local function setup_title()
+    local title, titlestring = vim.o.title, vim.o.titlestring
+    local group = api.nvim_create_augroup("BufTitle", { clear = true })
+    local function restore()
+        vim.o.title, vim.o.titlestring = title, titlestring
+    end
+    api.nvim_create_autocmd({ "BufEnter", "WinEnter" }, {
+        group = group,
+        callback = function()
+            if vim.bo.buftype ~= "" then return restore() end
+            vim.o.title = true
+            vim.o.titlestring = "%t%{&modified ? ' *' : ''}"
+        end,
+    })
+    api.nvim_create_autocmd("WinLeave", { group = group, callback = restore })
+end
+
 function M.setup(config)
     local name = config[system_background()]
     local theme = assert(themes[name], "Unknown theme preset: " .. tostring(name))
@@ -124,6 +158,8 @@ function M.setup(config)
         callback = set_highlights,
     })
     vim.cmd.colorscheme(theme.name)
+    setup_statusline()
+    setup_title()
 end
 
 return M

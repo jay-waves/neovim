@@ -109,7 +109,6 @@ vim.pack.add({
     "https://github.com/nvim-mini/mini.surround",
 })
 
-require("ui").setup()
 vim.g.loaded_netrwPlugin = 1
 require("cmdline").setup()
 require("quickfix").setup()

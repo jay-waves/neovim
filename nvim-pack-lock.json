@@ -13,6 +13,14 @@
       "src": "https://github.com/saghen/blink.cmp",
       "version": "'v1'"
     },
+    "blink.compat": {
+      "rev": "2ed6d9a28b07fa6f3bface818470605f8896408c",
+      "src": "https://github.com/saghen/blink.compat"
+    },
+    "cmp-latex-symbols": {
+      "rev": "0f8a9539f4c1c8fcf3b5244866b07b9d07282fa2",
+      "src": "https://github.com/kdheepak/cmp-latex-symbols"
+    },
     "conform.nvim": {
       "rev": "016802de402556da54c36bd7359b441266b01cdd",
       "src": "https://github.com/stevearc/conform.nvim"
@@ -20,6 +28,10 @@
     "flexoki-neovim": {
       "rev": "c3e2251e813d29d885a7cbbe9808a7af234d845d",
       "src": "https://github.com/kepano/flexoki-neovim"
+    },
+    "fzf-lua": {
+      "rev": "05e44d38de0a79c11fba5f7bf8138791b1dbdd1e",
+      "src": "https://github.com/ibhagwan/fzf-lua"
     },
     "github-nvim-theme": {
       "rev": "c106c9472154d6b2c74b74565616b877ae8ed31d",
@@ -40,6 +52,14 @@
     "lush.nvim": {
       "rev": "9c60ec2279d62487d942ce095e49006af28eed6e",
       "src": "https://github.com/rktjmp/lush.nvim"
+    },
+    "mini-git": {
+      "rev": "f1fbf05c28be1b11008033a0644b71d107bed03d",
+      "src": "https://github.com/nvim-mini/mini-git"
+    },
+    "mini.files": {
+      "rev": "7821bb920b8f0b114c756fb9bd39fd62d76961ac",
+      "src": "https://github.com/nvim-mini/mini.files"
     },
     "mini.surround": {
       "rev": "72feeaa0f984646efde875cc775a97b6f8a8be9b",
