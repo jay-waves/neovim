@@ -1,8 +1,9 @@
-# Compatible with Windows PowerShell 5.1 and PowerShell 7; requires Git and Go.
+# Compatible with Windows PowerShell 5.1 and PowerShell 7; requires Git, Go, and Python 3 with pip.
 & {
     $ErrorActionPreference = 'Stop'
     $null = Get-Command git -CommandType Application -ErrorAction Stop
-    $go = Get-Command go.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $go = Get-Command go.exe -CommandType Application -TotalCount 1
+    $python = Get-Command python -CommandType Application -TotalCount 1
     $appName = if ($env:NVIM_APPNAME) { $env:NVIM_APPNAME } else { 'nvim' }
     if ($appName -in '.', '..' -or $appName.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or $appName -match '[/\\]') {
         throw 'NVIM_APPNAME must be a directory name.'
@@ -18,7 +19,7 @@
     $installed = $false
     try {
         $null = [IO.Directory]::CreateDirectory($stage)
-        & git clone --depth 1 --single-branch --branch main https://github.com/jay-waves/neovim.git $checkout
+        & git clone --depth 1 --branch main https://github.com/jay-waves/neovim.git $checkout
         if ($LASTEXITCODE -ne 0) { throw "git clone failed ($LASTEXITCODE)." }
         if (-not (Test-Path -LiteralPath (Join-Path $checkout 'init.lua') -PathType Leaf)) {
             throw 'Downloaded configuration is missing init.lua.'
@@ -27,26 +28,26 @@
         $savedToolchain = $env:GOTOOLCHAIN
         $savedGoOS = $env:GOOS
         $savedGoArch = $env:GOARCH
-        Push-Location -LiteralPath $finderDir
         try {
             $env:GOTOOLCHAIN = 'local'
-            $hostArch = & $go.Source env GOHOSTARCH
+            $hostArch = & $go.Source -C $finderDir env GOHOSTARCH
             if ($LASTEXITCODE -ne 0 -or -not $hostArch) {
                 throw "Cannot identify the local Go architecture ($LASTEXITCODE)."
             }
             $env:GOOS = 'windows'
             $env:GOARCH = $hostArch
-            & $go.Source build -o finder.exe .
+            & $go.Source -C $finderDir build -o finder.exe .
             if ($LASTEXITCODE -ne 0) {
                 throw "Failed to build finder with the local Go toolchain ($LASTEXITCODE)."
             }
         }
         finally {
-            Pop-Location
             $env:GOTOOLCHAIN = $savedToolchain
             $env:GOOS = $savedGoOS
             $env:GOARCH = $savedGoArch
         }
+        & $python.Source -m pip install --user budoux
+        if ($LASTEXITCODE -ne 0) { throw "Failed to install BudouX for WrapText ($LASTEXITCODE)." }
         if (Test-Path -LiteralPath $target) {
             $backup = $target + '.backup.' + (Get-Date -Format 'yyyyMMddHHmmss') + '.' + [guid]::NewGuid().ToString('N')
             [IO.Directory]::Move($target, $backup)

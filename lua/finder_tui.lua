@@ -61,7 +61,11 @@ local function start(session, exe)
         local color = api.nvim_get_hl(0, { name = name, link = false }).fg
         if color then vim.b[session.buf]["terminal_color_" .. index] = string.format("#%06x", color) end
     end
-    session.win = require("ui").open_float(session.buf, true, config())
+    local layout = config()
+    layout.style = "minimal"
+    session.win = api.nvim_open_win(session.buf, true, layout)
+    vim.wo[session.win].winhighlight = "Normal:Normal,NormalNC:Normal,Search:,CurSearch:,IncSearch:"
+    vim.wo[session.win].winblend = 0
     active = session
     local ok, job = pcall(vim.fn.jobstart, { exe, session.mode, session.id }, {
         cwd = session.cwd,

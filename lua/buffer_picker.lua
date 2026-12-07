@@ -1,6 +1,5 @@
 local M = {}
 local api = vim.api
-local ui = require("ui")
 local active
 
 local function selected(s)
@@ -35,7 +34,14 @@ local function accept(s, index)
 end
 
 local function picker_config(count)
-    return ui.float_config(math.min(13, math.max(2, count + 1)))
+    local columns = vim.o.columns
+    local width = math.max(1, math.min(columns - 2, 80, math.max(40, math.floor(columns * 0.6))))
+    local row = math.max(0, math.floor((vim.o.lines - 3) * 0.25))
+    return {
+        relative = "editor", border = "rounded", width = width,
+        height = math.max(1, math.min(13, math.max(2, count + 1), vim.o.lines - row - 3)),
+        row = row, col = math.max(0, math.floor((columns - width - 2) * 0.5)),
+    }
 end
 
 local function layout(s)
@@ -138,14 +144,17 @@ function M.open(query)
         vim.bo[buf].filetype = "bufferpicker"
     end
     local cfg = picker_config(#s.items)
-    s.win = ui.open_float(s.buf, true, cfg)
-    s.prompt_win = ui.open_float(s.prompt, false, {
-        relative = "editor", row = cfg.row, col = cfg.col,
+    cfg.style = "minimal"
+    s.win = api.nvim_open_win(s.buf, true, cfg)
+    s.prompt_win = api.nvim_open_win(s.prompt, false, {
+        relative = "editor", style = "minimal", row = cfg.row, col = cfg.col,
         width = cfg.width, height = 1, border = "rounded",
         title = " Buffers ", title_pos = "left",
     })
     active = s
     for _, win in ipairs({ s.win, s.prompt_win }) do
+        vim.wo[win].winhighlight = "Normal:Normal,NormalNC:Normal,FloatBorder:Normal,FloatTitle:Normal,Search:,CurSearch:,IncSearch:"
+        vim.wo[win].winblend = 0
         vim.wo[win].wrap = false
         vim.wo[win].scrolloff = 0
         vim.wo[win].sidescrolloff = 0

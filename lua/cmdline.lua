@@ -1,6 +1,5 @@
 local M = {}
 local api = vim.api
-local ui = require("ui")
 
 -- Command line ------------------------------------------------------------
 local ui2
@@ -55,7 +54,14 @@ local function position()
         }
     end
 
-    local layout = ui.float_config(api.nvim_win_get_height(win))
+    local columns = vim.o.columns
+    local width = math.max(1, math.min(columns - 2, 80, math.max(40, math.floor(columns * 0.6))))
+    local row = math.max(0, math.floor((vim.o.lines - 3) * 0.25))
+    local layout = {
+        relative = "editor", border = "rounded", width = width,
+        height = math.max(1, math.min(api.nvim_win_get_height(win), vim.o.lines - row - 3)),
+        row = row, col = math.max(0, math.floor((columns - width - 2) * 0.5)),
+    }
     local cfg = api.nvim_win_get_config(win)
     if cfg.relative ~= "editor" or cfg.row ~= layout.row or cfg.col ~= layout.col or cfg.width ~= layout.width then
         pcall(api.nvim_win_set_config, win, layout)
@@ -87,7 +93,8 @@ function M.setup()
         group = group,
         pattern = "cmd",
         callback = function()
-            ui.style_window(0)
+            vim.wo.winhighlight = "Normal:Normal,NormalNC:Normal,FloatBorder:Normal,FloatTitle:Normal,Search:,CurSearch:,IncSearch:"
+            vim.wo.winblend = 0
         end,
     })
 

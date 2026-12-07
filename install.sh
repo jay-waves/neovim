@@ -1,9 +1,10 @@
 #!/bin/sh
-# Install the current main branch; requires Git, Go and a POSIX shell.
+# Install the current main branch; requires Git, Go, Python 3 with pip, and a POSIX shell.
 (
     set -eu
     command -v git >/dev/null 2>&1 || { echo 'git is required.' >&2; exit 1; }
     command -v go >/dev/null 2>&1 || { echo 'Go is required to build finder.' >&2; exit 1; }
+    command -v python3 >/dev/null 2>&1 || { echo 'Python 3 is required for WrapText.' >&2; exit 1; }
     app=${NVIM_APPNAME:-nvim}
     case "$app" in .|..|*/*|*\\*) echo 'NVIM_APPNAME must be a directory name.' >&2; exit 1 ;; esac
     target="${XDG_CONFIG_HOME:-${HOME:?HOME is required}/.config}/$app"
@@ -22,7 +23,7 @@
     }
     trap cleanup EXIT
     trap 'exit 130' HUP INT TERM
-    git clone --depth 1 --single-branch --branch main https://github.com/jay-waves/neovim.git "$stage/config"
+    git clone --depth 1 --branch main https://github.com/jay-waves/neovim.git "$stage/config"
     test -f "$stage/config/init.lua"
     if ! (
         cd "$stage/config/finder" || exit 1
@@ -35,6 +36,7 @@
         echo 'Failed to build finder with the local Go toolchain.' >&2
         exit 1
     fi
+    python3 -m pip install --user budoux
     if [ -e "$target" ] || [ -L "$target" ]; then
         backup="$target.backup.$(date +%Y%m%d%H%M%S).${stage##*.}"
         mv "$target" "$backup"

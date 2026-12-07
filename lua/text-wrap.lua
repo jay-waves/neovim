@@ -1,6 +1,6 @@
 -- Uses BudouX, a lightweight local phrase-segmentation library (about 15 KB
 -- including its model; Python and installation overhead are separate).
--- Install: python -m pip install budoux
+-- The installers install BudouX for the current Python user.
 -- Neovim: require("text-wrap").setup().
 -- Short lines are not automatically joined, to preserve existing layout; use J to join them manually.
 -- Format the current line or selected lines: :WrapText [width] [language]
@@ -48,7 +48,11 @@ function M.setup()
         end
 
         local lines = vim.api.nvim_buf_get_lines(0, args.line1 - 1, args.line2, false)
-        local result = vim.system({ "python", "-X", "utf8", "-c", segmenter, language }, {
+        local python = vim.fn.has("win32") == 1 and "python" or "python3"
+        if vim.fn.executable(python) ~= 1 then
+            error("Python 3 is required for WrapText: " .. python)
+        end
+        local result = vim.system({ python, "-X", "utf8", "-c", segmenter, language }, {
             stdin = vim.json.encode(lines),
             text = true,
         }):wait()
