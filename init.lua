@@ -11,7 +11,7 @@
 -- Ctrl-S saves; F2 opens completion; Ctrl-click opens a file; middle-click centers the cursor.
 -- Picker: Up/Down to select, Enter to open, Esc to close. Buffers: / or i to filter, Tab to leave input, dd to delete.
 -- Quickfix: :cn / :cp for next / previous, q to close.
--- Explorer: Enter opens, Space selects, r renames, o creates, dd cuts, yy copies, p pastes.
+-- Explorer: Enter opens, Space selects, r renames, o creates, d cuts selected files, dd cuts the current file, yy copies, p pastes.
 -- Surround: sa adds, sd deletes, sr replaces. Use b for Markdown bold (**text**).
 
 -- Startup and platform settings -------------------------------------------
@@ -102,7 +102,7 @@ end, { desc = "Copy current file path and line number" })
 -- Theme, interface and navigation -----------------------------------------
 require("theme").setup({
     dark = "gruvbox",
-    light = "alabaster",
+    light = "zenwritten_light",
 })
 
 vim.pack.add({

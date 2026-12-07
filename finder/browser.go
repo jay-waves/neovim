@@ -49,25 +49,25 @@ func readDir(path string) ([]dirEntry, error) {
 const cutPrefix = ".finder-cut-"
 
 type clipboard struct {
-	Originals []string `msgpack:"originals"`
-	Paths     []string `msgpack:"paths"`
-	Cut       bool     `msgpack:"cut"`
+	Paths []string `msgpack:"paths"`
 }
 
 type browserView struct {
-	editor       editor
-	cwd, dir     string
-	parent       []dirEntry
-	entries      []dirEntry
-	index        int
-	marked       map[string]bool
-	preview      preview
-	status       string
-	prefix       rune
-	prompt       string
-	input        lineInput
-	stemSelected bool
-	search       string
+	editor        editor
+	cwd, dir      string
+	parent        []dirEntry
+	entries       []dirEntry
+	index         int
+	marked        map[string]bool
+	cutPaths      []string
+	confirmDelete bool
+	preview       preview
+	status        string
+	prefix        rune
+	prompt        string
+	input         lineInput
+	stemSelected  bool
+	search        string
 }
 
 func newBrowser(e editor, opts options) (*browserView, error) {
@@ -85,6 +85,7 @@ func (b *browserView) openDir(dir, reveal string, fallback int) error {
 	if err != nil {
 		return err
 	}
+	entries = b.withoutCutEntries(dir, entries)
 	b.dir, b.entries = dir, entries
 	b.index = min(fallback, max(0, len(entries)-1))
 	if i := slices.IndexFunc(entries, func(e dirEntry) bool { return e.name == filepath.Base(reveal) }); reveal != "" && i >= 0 {
@@ -93,9 +94,16 @@ func (b *browserView) openDir(dir, reveal string, fallback int) error {
 	b.parent = nil
 	if parent := filepath.Dir(dir); parent != dir {
 		b.parent, _ = readDir(parent)
+		b.parent = b.withoutCutEntries(parent, b.parent)
 	}
 	b.preview = preview{}
 	return nil
+}
+
+func (b *browserView) withoutCutEntries(dir string, entries []dirEntry) []dirEntry {
+	return slices.DeleteFunc(entries, func(entry dirEntry) bool {
+		return slices.Contains(b.cutPaths, filepath.Join(dir, entry.name))
+	})
 }
 
 func (b *browserView) current() (dirEntry, string) {
@@ -178,10 +186,25 @@ func (b *browserView) draw(s tcell.Screen) {
 		b.preview.read(path, entry.dir)
 		b.preview.draw(s, previewStart+1, 1, width-previewStart-1, rows)
 	}
-	if b.prompt == "/" {
-		b.input.draw(s, height-1, width, "/ ", true)
-	} else if b.status != "" {
-		printLine(s, 0, height-1, width, warning, b.status)
+	status := b.status
+	if count := len(b.cutPaths); count > 0 {
+		cut := fmt.Sprintf("Cut %d", count)
+		if b.confirmDelete {
+			cut += "  Delete permanently? [y/N]"
+		}
+		if status != "" {
+			cut += "  " + status
+		}
+		status = cut
+	}
+	if b.prompt == "/" && !b.confirmDelete {
+		prefix := "/ "
+		if status != "" {
+			prefix = status + "  / "
+		}
+		b.input.draw(s, height-1, width, prefix, true)
+	} else if status != "" {
+		printLine(s, 0, height-1, width, warning, status)
 	}
 
 }
@@ -191,6 +214,39 @@ func (b *browserView) move(delta int) {
 }
 
 func (b *browserView) event(event tcell.Event) (bool, error) {
+	if b.confirmDelete {
+		key, ok := event.(*tcell.EventKey)
+		if !ok {
+			return false, nil
+		}
+		switch {
+		case key.Rune() == 'y' || key.Rune() == 'Y':
+			pending := b.cutPaths[:0]
+			var failures []error
+			for _, path := range b.cutPaths {
+				if err := os.RemoveAll(path); err != nil {
+					pending = append(pending, path)
+					failures = append(failures, fmt.Errorf("%s: %w", path, err))
+				}
+			}
+			b.cutPaths = pending
+			return len(pending) == 0, errors.Join(failures...)
+		case key.Rune() == 'n' || key.Rune() == 'N', key.Key() == tcell.KeyEnter,
+			key.Key() == tcell.KeyEscape, key.Key() == tcell.KeyCtrlC:
+			return true, nil
+		}
+		return false, nil
+	}
+	done, err := b.handleEvent(event)
+	if done && len(b.cutPaths) > 0 {
+		b.confirmDelete = true
+		b.status = ""
+		return false, err
+	}
+	return done, err
+}
+
+func (b *browserView) handleEvent(event tcell.Event) (bool, error) {
 	key, ok := event.(*tcell.EventKey)
 	if !ok {
 		return false, nil
@@ -271,7 +327,7 @@ func (b *browserView) event(event tcell.Event) (bool, error) {
 			b.index = max(0, len(b.entries)-1)
 		case '?':
 			if previous == 'g' {
-				b.status = "Space select  dd cut  yy copy  p paste  r rename  o create  Enter open"
+				b.status = "Space select  d/dd cut  yy copy  p paste  r rename  o create  Enter open"
 			}
 		case ' ':
 			if path != "" {
@@ -283,7 +339,7 @@ func (b *browserView) event(event tcell.Event) (bool, error) {
 				b.move(1)
 			}
 		case 'd':
-			if previous == 'd' {
+			if previous == 'd' || len(b.marked) > 0 {
 				return false, b.yank(path, true)
 			}
 			b.prefix = 'd'
@@ -406,6 +462,9 @@ func (b *browserView) submit() error {
 }
 
 func (b *browserView) yank(current string, cut bool) error {
+	if len(b.cutPaths) > 0 {
+		return errors.New("Paste pending items first")
+	}
 	paths := make([]string, 0, len(b.marked))
 	for path := range b.marked {
 		paths = append(paths, path)
@@ -420,7 +479,7 @@ func (b *browserView) yank(current string, cut bool) error {
 	if cut {
 		return b.cut(paths)
 	}
-	if err := b.editor.call("clipboard_set", nil, paths, false, []string{}); err != nil {
+	if err := b.editor.call("clipboard_set", nil, paths); err != nil {
 		return err
 	}
 	clear(b.marked)
@@ -429,103 +488,66 @@ func (b *browserView) yank(current string, cut bool) error {
 }
 
 func (b *browserView) cut(paths []string) error {
-	staged := make([]string, 0, len(paths))
-	originals := make([]string, 0, len(paths))
-	var failures []error
 	for _, path := range paths {
-		// A selected ancestor already carries its selected descendants.
-		covered := false
-		for _, original := range originals {
-			rel, err := filepath.Rel(original, path)
-			if err == nil && filepath.IsLocal(rel) {
-				covered = true
-				break
-			}
+		// Moving or deleting an ancestor already includes its selected descendants.
+		covered := slices.ContainsFunc(b.cutPaths, func(ancestor string) bool {
+			rel, err := filepath.Rel(ancestor, path)
+			return err == nil && filepath.IsLocal(rel)
+		})
+		if !covered {
+			b.cutPaths = append(b.cutPaths, path)
 		}
-		if covered {
-			continue
-		}
-		folder, err := os.MkdirTemp(filepath.Dir(path), cutPrefix)
-		if err != nil {
-			failures = append(failures, err)
-			continue
-		}
-		target := filepath.Join(folder, filepath.Base(path))
-		if err := renameEntry(path, target); err != nil {
-			_ = os.Remove(folder)
-			failures = append(failures, err)
-			continue
-		}
-		staged = append(staged, target)
-		originals = append(originals, path)
 	}
-	if len(staged) == 0 {
-		return errors.Join(failures...)
-	}
-	if err := b.editor.call("clipboard_set", nil, staged, true, originals); err != nil {
-		failures = append(failures, err)
-		for index, source := range staged {
-			if err := renameEntry(source, originals[index]); err != nil {
-				failures = append(failures, fmt.Errorf("cut item retained at %s: %w", source, err))
-			} else {
-				_ = os.Remove(filepath.Dir(source))
-			}
-		}
-	} else {
-		clear(b.marked)
-		b.status = fmt.Sprintf("Cut %d", len(staged))
-	}
-	return errors.Join(append(failures, b.openDir(b.dir, "", b.index))...)
+	clear(b.marked)
+	return b.openDir(b.dir, "", b.index)
 }
 
 func (b *browserView) paste() error {
-	var clip clipboard
-	if err := b.editor.call("clipboard_get", &clip); err != nil {
-		return err
+	cutting := len(b.cutPaths) > 0
+	paths := b.cutPaths
+	if !cutting {
+		var clip clipboard
+		if err := b.editor.call("clipboard_get", &clip); err != nil {
+			return err
+		}
+		paths = clip.Paths
 	}
-	if len(clip.Paths) == 0 {
+	if len(paths) == 0 {
 		b.status = "Clipboard is empty"
 		return nil
 	}
-	pending := make([]string, 0, len(clip.Paths))
-	pendingOriginals := make([]string, 0, len(clip.Paths))
+	pending := make([]string, 0, len(paths))
 	var failures []error
 	var reveal string
-	for index, source := range clip.Paths {
-		original := source
-		if clip.Cut && index < len(clip.Originals) {
-			original = clip.Originals[index]
-		}
+	for _, source := range paths {
 		target := filepath.Join(b.dir, filepath.Base(source))
-		if clip.Cut {
-			if err := b.editor.call("rename_prepare", nil, original, target); err != nil {
-				pending = append(pending, source)
-				pendingOriginals = append(pendingOriginals, original)
-				failures = append(failures, err)
-				continue
-			}
+		if cutting && source == target {
+			reveal = target
+			continue
 		}
-		if err := pasteEntry(source, target, clip.Cut); err != nil {
+		if err := b.pastePath(source, target, cutting); err != nil {
 			pending = append(pending, source)
-			pendingOriginals = append(pendingOriginals, original)
 			failures = append(failures, err)
 			continue
 		}
-		if clip.Cut {
-			if original != source {
-				_ = os.Remove(filepath.Dir(source))
-			}
-			failures = append(failures, b.editor.call("rename_done", nil, original, target))
-		}
 		reveal = target
+		if cutting {
+			failures = append(failures, b.editor.call("rename_done", nil, source, target))
+		}
 	}
-	if clip.Cut {
-		failures = append(failures, b.editor.call("clipboard_set", nil, pending, true, pendingOriginals))
+	if cutting {
+		b.cutPaths = pending
 	}
 	failures = append(failures, b.openDir(b.dir, reveal, b.index))
-	if err := errors.Join(failures...); err != nil {
-		return err
+	b.status = fmt.Sprintf("Pasted %d", len(paths)-len(pending))
+	return errors.Join(failures...)
+}
+
+func (b *browserView) pastePath(source, target string, cutting bool) error {
+	if cutting {
+		if err := b.editor.call("rename_prepare", nil, source, target); err != nil {
+			return err
+		}
 	}
-	b.status = fmt.Sprintf("Pasted %d", len(clip.Paths))
-	return nil
+	return pasteEntry(source, target, cutting)
 }

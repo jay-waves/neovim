@@ -3,7 +3,7 @@ local api = vim.api
 local quickfix = require("quickfix")
 local active
 local serial = 0
-local clipboard = { paths = {}, cut = false }
+local clipboard = { paths = {} }
 
 local function config()
     return {
@@ -75,7 +75,14 @@ local function start(session, exe)
     end
     session.job = job
     for _, key in ipairs({ "q", "<Esc>" }) do
-        vim.keymap.set("n", key, function() finish(session) end, { buffer = session.buf })
+        vim.keymap.set("n", key, function()
+            if session.mode == "browse" then
+                vim.cmd.startinsert()
+                api.nvim_chan_send(session.job, "q")
+            else
+                finish(session)
+            end
+        end, { buffer = session.buf })
     end
     vim.keymap.set({ "n", "x" }, "<LeftMouse>", function()
         vim.cmd.startinsert()
@@ -191,8 +198,8 @@ function handlers.clipboard_get()
     return clipboard
 end
 
-function handlers.clipboard_set(_, paths, cut, originals)
-    clipboard = { paths = paths, cut = cut, originals = originals }
+function handlers.clipboard_set(_, paths)
+    clipboard = { paths = paths }
     return true
 end
 
