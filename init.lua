@@ -39,6 +39,13 @@ if vim.fn.has("win32") == 1 then
     require("compile").setup()
 end
 
+-- Swap & Recovery --------------------------------------------------
+vim.api.nvim_create_autocmd("SwapExists", {
+    callback = function()
+        vim.v.swapchoice = "r"
+    end,
+})
+
 -- Editor settings and mappings --------------------------------------------
 vim.opt.number = false
 vim.opt.statuscolumn =

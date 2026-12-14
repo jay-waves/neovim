@@ -32,12 +32,16 @@ function M.setup()
                     vim.cmd("botright copen")
                 elseif vim.api.nvim_buf_is_valid(buffer) then
                     local url = vim.trim(result.stdout)
-                    if not args.bang and vim.b[buffer].compile_preview_url == url then return end
-                    local opened, process, open_error = pcall(vim.ui.open, url .. "#L" .. line)
+                    -- ypst already includes --fragment in the returned URL. Use
+                    -- the page URL as the reuse key so moving to another line
+                    -- doesn't make the same preview look like a new page.
+                    local preview_url = url:gsub("#.*$", "")
+                    if not args.bang and vim.b[buffer].compile_preview_url == preview_url then return end
+                    local opened, process, open_error = pcall(vim.ui.open, url)
                     if not opened or open_error then
                         vim.notify("Cannot open preview: " .. tostring(opened and open_error or process), vim.log.levels.ERROR)
                     else
-                        vim.b[buffer].compile_preview_url = url
+                        vim.b[buffer].compile_preview_url = preview_url
                     end
                 end
             end)

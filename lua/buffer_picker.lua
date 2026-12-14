@@ -230,7 +230,9 @@ function M.open(query)
     api.nvim_create_autocmd({ "BufAdd", "BufDelete", "BufFilePost" }, {
         group = s.group, callback = buffers_changed,
     })
-    api.nvim_create_autocmd("BufModifiedSet", {
+    local legacy_modified = vim.fn.exists("##BufModifiedSet") == 1
+    api.nvim_create_autocmd(legacy_modified and "BufModifiedSet" or "OptionSet", {
+        pattern = legacy_modified and "*" or "modified",
         group = s.group, callback = function(args)
             if vim.bo[args.buf].buflisted then queue_refresh(false) end
         end,
