@@ -420,6 +420,10 @@ func (b *browserView) handleEvent(event tcell.Event) (bool, error) {
 			return false, b.openDir(path, "", 0)
 		}
 	case tcell.KeyRune:
+		if previous == 'f' {
+			b.findRune(key.Rune())
+			return false, nil
+		}
 		switch key.Rune() {
 		case 'q':
 			return true, nil
@@ -439,6 +443,8 @@ func (b *browserView) handleEvent(event tcell.Event) (bool, error) {
 			}
 		case 'G':
 			b.index = max(0, len(b.entries)-1)
+		case 'f':
+			b.prefix = 'f'
 		case '?':
 			if previous == 'g' {
 				b.status = "Space select  d/dd cut  yy copy  p paste  u undo  r rename  o create  Enter open"
@@ -521,6 +527,21 @@ func (b *browserView) find(direction int) {
 		}
 	}
 	b.status = "No matches"
+}
+
+func (b *browserView) findRune(r rune) {
+	if len(b.entries) == 0 {
+		return
+	}
+	query := strings.ToLower(string(r))
+	for step := 1; step <= len(b.entries); step++ {
+		i := (b.index + step) % len(b.entries)
+		if strings.Contains(strings.ToLower(b.entries[i].name), query) {
+			b.index = i
+			return
+		}
+	}
+	b.status = "No item contains " + string(r)
 }
 
 func (b *browserView) submit() error {
