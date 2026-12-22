@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
 	"github.com/rivo/uniseg"
@@ -35,13 +37,26 @@ func readDir(path string) ([]dirEntry, error) {
 		result = append(result, dirEntry{entry.Name(), isDir})
 	}
 	slices.SortStableFunc(result, func(a, b dirEntry) int {
-		if a.dir != b.dir {
-			if a.dir {
-				return -1
+		group := func(entry dirEntry) int {
+			if entry.dir {
+				return 0
 			}
-			return 1
+			if strings.HasPrefix(entry.name, ".") {
+				return 1
+			}
+			first, _ := utf8.DecodeRuneInString(entry.name)
+			if unicode.IsUpper(first) {
+				return 2
+			}
+			return 3
 		}
-		return strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name))
+		if ag, bg := group(a), group(b); ag != bg {
+			return ag - bg
+		}
+		if cmp := strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.name, b.name)
 	})
 	return result, nil
 }
