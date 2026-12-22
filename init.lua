@@ -1,8 +1,7 @@
 -- Keymap reference --------------------------------------------------------
 -- Leader = Space. Leader shortcuts use Normal mode unless noted.
--- Space f/o       Find files / choose a buffer. Space / searches project text.
--- Space s or S    List symbols in the current file.
 -- Space e/E       Browse the current file’s directory / open the working directory in the system file manager.
+-- Space s or S    List symbols in the current file.
 -- Space g         Toggle changed files and inline diffs, including deleted lines. n/N jump between hunks.
 -- Space G         Preview the current hunk inline (available after the first Space g).
 -- Space h         Show hover docs. Space l/L shows line diagnostics / toggles the diagnostics list.

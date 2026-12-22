@@ -7,7 +7,6 @@ require (
 	github.com/gdamore/tcell/v2 v2.13.10
 	github.com/neovim/go-client v1.2.1
 	github.com/rivo/uniseg v0.4.7
-	github.com/sahilm/fuzzy v0.1.1
 	golang.org/x/sys v0.49.0
 )
 

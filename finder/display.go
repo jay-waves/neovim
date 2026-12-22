@@ -17,6 +17,7 @@ var (
 	directory = tcell.StyleDefault.Foreground(tcell.ColorBlue).Bold(true)
 	dim       = tcell.StyleDefault.Foreground(tcell.ColorGray)
 	warning   = tcell.StyleDefault.Foreground(tcell.ColorYellow)
+	searchHit = tcell.StyleDefault.Foreground(tcell.ColorYellow).Bold(true)
 )
 
 func displayText(text string) string {

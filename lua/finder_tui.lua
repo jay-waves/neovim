@@ -94,10 +94,10 @@ local function start(session, exe)
     vim.cmd.startinsert()
 end
 
-function M.open(mode, dir, reveal, query)
+function M.open(dir, reveal)
     local cwd = vim.fn.getcwd()
     local session = {
-        mode = mode, cwd = cwd, dir = dir or cwd, reveal = reveal or "", query = query or "",
+        mode = "browse", cwd = cwd, dir = dir or cwd, reveal = reveal or "",
         origin = api.nvim_get_current_win(),
     }
     local filename = vim.fn.has("win32") == 1 and "finder.exe" or "finder"
@@ -113,8 +113,7 @@ local function setup_directory_browser()
     local function browse(dir)
         local name = api.nvim_buf_get_name(0)
         local current = name ~= "" and vim.bo.buftype == "" and name or nil
-        M.open("browse", dir or (current and vim.fs.dirname(current)) or vim.fn.getcwd(),
-            not dir and current or nil)
+        M.open(dir or (current and vim.fs.dirname(current)) or vim.fn.getcwd(), not dir and current or nil)
     end
     api.nvim_create_user_command("Explore", function(args)
         browse(args.args ~= "" and vim.fn.fnamemodify(args.args, ":p") or nil)
@@ -178,19 +177,18 @@ function M.setup()
             vim.schedule(function() finish(session) end)
         end
     end })
-    api.nvim_create_user_command("Files", function(args) M.open("files", nil, nil, args.args) end,
-        { nargs = "*", desc = "Choose files" })
-    api.nvim_create_user_command("Grep", function(args) M.open("grep", nil, nil, args.args) end,
-        { nargs = "*", desc = "Search file contents" })
-    vim.keymap.set("n", "<leader>f", "<Cmd>Files<CR>", { desc = "Find files" })
-    vim.keymap.set("n", "<leader>/", "<Cmd>Grep<CR>", { desc = "Search file contents" })
     setup_directory_browser()
 end
 
 local handlers = {}
 
 function handlers.attach(session)
-    return { cwd = session.cwd, dir = session.dir, reveal = session.reveal, query = session.query }
+    return {
+        cwd = session.cwd,
+        dir = session.dir,
+        reveal = session.reveal,
+        cache = vim.fs.joinpath(vim.fn.stdpath("cache"), "finder"),
+    }
 end
 
 function handlers.accept(session, action)

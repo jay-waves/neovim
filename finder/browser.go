@@ -52,6 +52,11 @@ type clipboard struct {
 	Paths []string `msgpack:"paths"`
 }
 
+type undoAction struct {
+	label string
+	apply func() error
+}
+
 type browserView struct {
 	editor        editor
 	cwd, dir      string
@@ -60,6 +65,8 @@ type browserView struct {
 	index         int
 	marked        map[string]bool
 	cutPaths      []string
+	replaceCut    []string
+	confirmCut    bool
 	confirmDelete bool
 	preview       preview
 	status        string
@@ -68,15 +75,51 @@ type browserView struct {
 	input         lineInput
 	stemSelected  bool
 	search        string
+	undoStack     []undoAction
+	trashDir      string
+}
+
+func (b *browserView) cleanup() {
+	_ = os.RemoveAll(b.trashDir)
+}
+
+func (b *browserView) pushUndo(label string, apply func() error) {
+	b.undoStack = append(b.undoStack, undoAction{label, apply})
+}
+
+func (b *browserView) undo() error {
+	if len(b.undoStack) == 0 {
+		b.status = "Nothing to undo"
+		return nil
+	}
+	action := b.undoStack[len(b.undoStack)-1]
+	if err := action.apply(); err != nil {
+		return err
+	}
+	b.undoStack = b.undoStack[:len(b.undoStack)-1]
+	b.status = "Undid " + action.label
+	return b.openDir(b.dir, "", b.index)
 }
 
 func newBrowser(e editor, opts options) (*browserView, error) {
 	b := &browserView{editor: e, cwd: opts.Cwd, marked: make(map[string]bool)}
+	if err := os.MkdirAll(opts.Cache, 0700); err != nil {
+		return nil, err
+	}
+	trashDir, err := os.MkdirTemp(opts.Cache, "session-")
+	if err != nil {
+		return nil, err
+	}
+	b.trashDir = trashDir
 	dir := opts.Dir
 	if dir == "" {
 		dir = opts.Cwd
 	}
-	return b, b.openDir(dir, opts.Reveal, 0)
+	if err := b.openDir(dir, opts.Reveal, 0); err != nil {
+		b.cleanup()
+		return nil, err
+	}
+	return b, nil
 }
 
 func (b *browserView) openDir(dir, reveal string, fallback int) error {
@@ -167,6 +210,9 @@ func (b *browserView) draw(s tcell.Screen) {
 		if entry.dir {
 			style = directory
 		}
+		if b.search != "" && strings.Contains(strings.ToLower(entry.name), b.search) {
+			style = searchHit
+		}
 		if i == b.index {
 			style = selected
 		}
@@ -187,7 +233,9 @@ func (b *browserView) draw(s tcell.Screen) {
 		b.preview.draw(s, previewStart+1, 1, width-previewStart-1, rows)
 	}
 	status := b.status
-	if count := len(b.cutPaths); count > 0 {
+	if b.confirmCut {
+		status = fmt.Sprintf("Cut %d pending item(s) will be lost. Replace with %d item(s)? [y/N]", len(b.cutPaths), len(b.replaceCut))
+	} else if count := len(b.cutPaths); count > 0 {
 		cut := fmt.Sprintf("Cut %d", count)
 		if b.confirmDelete {
 			cut += "  Delete permanently? [y/N]"
@@ -214,6 +262,26 @@ func (b *browserView) move(delta int) {
 }
 
 func (b *browserView) event(event tcell.Event) (bool, error) {
+	if b.confirmCut {
+		key, ok := event.(*tcell.EventKey)
+		if !ok {
+			return false, nil
+		}
+		switch {
+		case key.Rune() == 'y' || key.Rune() == 'Y':
+			b.cutPaths = b.replaceCut
+			b.replaceCut = nil
+			b.confirmCut = false
+			clear(b.marked)
+			b.status = fmt.Sprintf("Cut %d", len(b.cutPaths))
+			return false, b.openDir(b.dir, "", b.index)
+		case key.Rune() == 'n' || key.Rune() == 'N', key.Key() == tcell.KeyEnter,
+			key.Key() == tcell.KeyEscape, key.Key() == tcell.KeyCtrlC:
+			b.replaceCut = nil
+			b.confirmCut = false
+		}
+		return false, nil
+	}
 	if b.confirmDelete {
 		key, ok := event.(*tcell.EventKey)
 		if !ok {
@@ -221,16 +289,41 @@ func (b *browserView) event(event tcell.Event) (bool, error) {
 		}
 		switch {
 		case key.Rune() == 'y' || key.Rune() == 'Y':
-			pending := b.cutPaths[:0]
+			pending := make([]string, 0, len(b.cutPaths))
+			var staged []struct{ original, stored string }
 			var failures []error
 			for _, path := range b.cutPaths {
-				if err := os.RemoveAll(path); err != nil {
+				stage, err := os.MkdirTemp(b.trashDir, "delete-")
+				if err == nil {
+					stored := filepath.Join(stage, filepath.Base(path))
+					err = pasteEntry(path, stored, true)
+					if err == nil {
+						staged = append(staged, struct{ original, stored string }{path, stored})
+					}
+				}
+				if err != nil {
+					if stage != "" {
+						_ = os.RemoveAll(stage)
+					}
 					pending = append(pending, path)
 					failures = append(failures, fmt.Errorf("%s: %w", path, err))
 				}
 			}
 			b.cutPaths = pending
-			return len(pending) == 0, errors.Join(failures...)
+			if len(staged) > 0 {
+				b.pushUndo("delete", func() error {
+					for i := len(staged) - 1; i >= 0; i-- {
+						if err := pasteEntry(staged[i].stored, staged[i].original, true); err != nil {
+							return err
+						}
+					}
+					return nil
+				})
+			}
+			if len(staged) > 0 {
+				b.status = fmt.Sprintf("Deleted %d. Press u to undo", len(staged))
+			}
+			return false, errors.Join(append(failures, b.openDir(b.dir, "", b.index))...)
 		case key.Rune() == 'n' || key.Rune() == 'N', key.Key() == tcell.KeyEnter,
 			key.Key() == tcell.KeyEscape, key.Key() == tcell.KeyCtrlC:
 			return true, nil
@@ -327,7 +420,7 @@ func (b *browserView) handleEvent(event tcell.Event) (bool, error) {
 			b.index = max(0, len(b.entries)-1)
 		case '?':
 			if previous == 'g' {
-				b.status = "Space select  d/dd cut  yy copy  p paste  r rename  o create  Enter open"
+				b.status = "Space select  d/dd cut  yy copy  p paste  u undo  r rename  o create  Enter open"
 			}
 		case ' ':
 			if path != "" {
@@ -350,6 +443,8 @@ func (b *browserView) handleEvent(event tcell.Event) (bool, error) {
 			b.prefix = 'y'
 		case 'p':
 			return false, b.paste()
+		case 'u':
+			return false, b.undo()
 		case 'o':
 			b.prompt, b.input = "create", inputOf("")
 		case 'r':
@@ -392,7 +487,7 @@ func (b *browserView) openEntry(entry dirEntry, path string) (bool, error) {
 }
 
 func (b *browserView) find(direction int) {
-	if b.search == "" {
+	if b.search == "" || len(b.entries) == 0 {
 		return
 	}
 	total := len(b.entries)
@@ -400,6 +495,7 @@ func (b *browserView) find(direction int) {
 		i := (b.index + direction*step + total) % total
 		if strings.Contains(strings.ToLower(b.entries[i].name), b.search) {
 			b.index = i
+			b.status = ""
 			return
 		}
 	}
@@ -434,6 +530,22 @@ func (b *browserView) submit() error {
 		if err := renameEntry(source, target); err != nil {
 			return err
 		}
+		b.pushUndo("rename", func() error {
+			if err := b.editor.call("rename_prepare", nil, target, source); err != nil {
+				return err
+			}
+			if err := renameEntry(target, source); err != nil {
+				return err
+			}
+			if err := b.editor.call("rename_done", nil, target, source); err != nil {
+				return err
+			}
+			if b.marked[target] {
+				delete(b.marked, target)
+				b.marked[source] = true
+			}
+			return nil
+		})
 		if b.marked[source] {
 			delete(b.marked, source)
 			b.marked[target] = true
@@ -457,12 +569,13 @@ func (b *browserView) submit() error {
 			return err
 		}
 	}
+	b.pushUndo("create", func() error { return os.Remove(target) })
 	b.prompt = ""
 	return b.openDir(b.dir, target, b.index)
 }
 
 func (b *browserView) yank(current string, cut bool) error {
-	if len(b.cutPaths) > 0 {
+	if len(b.cutPaths) > 0 && !cut {
 		return errors.New("Paste pending items first")
 	}
 	paths := make([]string, 0, len(b.marked))
@@ -477,6 +590,11 @@ func (b *browserView) yank(current string, cut bool) error {
 		return nil
 	}
 	if cut {
+		if len(b.cutPaths) > 0 {
+			b.replaceCut = slices.Clone(paths)
+			b.confirmCut = true
+			return nil
+		}
 		return b.cut(paths)
 	}
 	if err := b.editor.call("clipboard_set", nil, paths); err != nil {
@@ -529,6 +647,21 @@ func (b *browserView) paste() error {
 			pending = append(pending, source)
 			failures = append(failures, err)
 			continue
+		}
+		if cutting {
+			from, to := source, target
+			b.pushUndo("move", func() error {
+				if err := b.editor.call("rename_prepare", nil, to, from); err != nil {
+					return err
+				}
+				if err := pasteEntry(to, from, true); err != nil {
+					return err
+				}
+				return b.editor.call("rename_done", nil, to, from)
+			})
+		} else {
+			to := target
+			b.pushUndo("paste", func() error { return os.RemoveAll(to) })
 		}
 		reveal = target
 		if cutting {
