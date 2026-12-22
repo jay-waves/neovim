@@ -88,6 +88,12 @@ func (b *browserView) pushUndo(label string, apply func() error) {
 }
 
 func (b *browserView) undo() error {
+	if len(b.cutPaths) > 0 {
+		count := len(b.cutPaths)
+		b.cutPaths = nil
+		b.status = fmt.Sprintf("Cancelled cut of %d item(s)", count)
+		return b.openDir(b.dir, "", b.index)
+	}
 	if len(b.undoStack) == 0 {
 		b.status = "Nothing to undo"
 		return nil
