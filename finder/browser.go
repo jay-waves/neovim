@@ -86,6 +86,7 @@ type browserView struct {
 	preview       preview
 	status        string
 	prefix        rune
+	quickFind     bool
 	prompt        string
 	input         lineInput
 	stemSelected  bool
@@ -365,6 +366,16 @@ func (b *browserView) handleEvent(event tcell.Event) (bool, error) {
 	if !ok {
 		return false, nil
 	}
+	if b.quickFind {
+		b.quickFind = false
+		if key.Key() == tcell.KeyEscape {
+			return false, nil
+		}
+		if key.Key() == tcell.KeyRune {
+			b.findRune(key.Rune())
+			return false, nil
+		}
+	}
 	if key.Key() == tcell.KeyEscape {
 		return true, nil
 	}
@@ -420,10 +431,6 @@ func (b *browserView) handleEvent(event tcell.Event) (bool, error) {
 			return false, b.openDir(path, "", 0)
 		}
 	case tcell.KeyRune:
-		if previous == 'f' {
-			b.findRune(key.Rune())
-			return false, nil
-		}
 		switch key.Rune() {
 		case 'q':
 			return true, nil
@@ -444,7 +451,7 @@ func (b *browserView) handleEvent(event tcell.Event) (bool, error) {
 		case 'G':
 			b.index = max(0, len(b.entries)-1)
 		case 'f':
-			b.prefix = 'f'
+			b.quickFind = true
 		case '?':
 			if previous == 'g' {
 				b.status = "Space select  d/dd cut  yy copy  p paste  u undo  r rename  o create  Enter open"
@@ -536,12 +543,12 @@ func (b *browserView) findRune(r rune) {
 	query := strings.ToLower(string(r))
 	for step := 1; step <= len(b.entries); step++ {
 		i := (b.index + step) % len(b.entries)
-		if strings.Contains(strings.ToLower(b.entries[i].name), query) {
+		if strings.HasPrefix(strings.ToLower(b.entries[i].name), query) {
 			b.index = i
 			return
 		}
 	}
-	b.status = "No item contains " + string(r)
+	b.status = "No item starts with " + string(r)
 }
 
 func (b *browserView) submit() error {
