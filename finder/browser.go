@@ -311,7 +311,9 @@ func (b *browserView) event(event tcell.Event) (bool, error) {
 		}
 		switch {
 		case key.Rune() == 'y' || key.Rune() == 'Y':
+			b.confirmDelete = false
 			pending := make([]string, 0, len(b.cutPaths))
+			deleted := make([]string, 0, len(b.cutPaths))
 			var staged []struct{ original, stored string }
 			var failures []error
 			for _, path := range b.cutPaths {
@@ -321,6 +323,7 @@ func (b *browserView) event(event tcell.Event) (bool, error) {
 					err = pasteEntry(path, stored, true)
 					if err == nil {
 						staged = append(staged, struct{ original, stored string }{path, stored})
+						deleted = append(deleted, path)
 					}
 				}
 				if err != nil {
@@ -332,6 +335,7 @@ func (b *browserView) event(event tcell.Event) (bool, error) {
 				}
 			}
 			b.cutPaths = pending
+			failures = append(failures, b.editor.call("delete_done", nil, deleted))
 			if len(staged) > 0 {
 				b.pushUndo("delete", func() error {
 					for i := len(staged) - 1; i >= 0; i-- {
@@ -341,8 +345,6 @@ func (b *browserView) event(event tcell.Event) (bool, error) {
 					}
 					return nil
 				})
-			}
-			if len(staged) > 0 {
 				b.status = fmt.Sprintf("Deleted %d. Press u to undo", len(staged))
 			}
 			return false, errors.Join(append(failures, b.openDir(b.dir, "", b.index))...)

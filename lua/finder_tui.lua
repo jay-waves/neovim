@@ -13,9 +13,41 @@ local function config()
     }
 end
 
+local function path_key(path)
+    path = vim.fs.normalize(path, { expand_env = false })
+    return vim.fn.has("win32") == 1 and vim.fn.tolower(path) or path
+end
+
+local function cleanup_deleted(buf, name)
+    if not api.nvim_buf_is_valid(buf) or api.nvim_buf_get_name(buf) ~= name
+        or vim.bo[buf].buftype ~= "" then return end
+    -- Undo may have restored the file while Finder was still open.
+    local _, _, err = vim.uv.fs_lstat(name)
+    if err ~= "ENOENT" then return end
+    if vim.bo[buf].modified then
+        vim.notify("Deleted on disk, keeping unsaved buffer: " .. name, vim.log.levels.WARN)
+        return
+    end
+    -- Deleting a displayed buffer directly can close its splits.
+    local replacement
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+        if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == buf then
+            replacement = replacement or api.nvim_create_buf(true, false)
+            api.nvim_win_set_buf(win, replacement)
+        end
+    end
+    if api.nvim_buf_is_valid(buf) and api.nvim_buf_get_name(buf) == name then
+        api.nvim_buf_delete(buf, { force = false })
+    end
+end
+
 local function finish(session, code)
     if active ~= session then return end
     active = nil
+    for buf, name in pairs(session.deleted or {}) do
+        local ok, err = pcall(cleanup_deleted, buf, name)
+        if not ok then vim.notify(tostring(err), vim.log.levels.WARN) end
+    end
     local failure
     if code and code ~= 0 and api.nvim_buf_is_valid(session.buf) then
         local lines = api.nvim_buf_get_lines(session.buf, 0, -1, false)
@@ -205,10 +237,26 @@ function handlers.clipboard_set(_, paths)
     return true
 end
 
-local function rename_targets(old, new)
-    local function key(path)
-        return vim.fn.has("win32") == 1 and vim.fn.tolower(path) or path
+function handlers.delete_done(session, paths)
+    -- Confirming deletion returns to browsing, cancelling the pending open.
+    session.action = nil
+    session.deleted = session.deleted or {}
+    local roots = {}
+    for _, path in ipairs(paths) do roots[path_key(path)] = true end
+    for _, buf in ipairs(api.nvim_list_bufs()) do
+        local name = api.nvim_buf_get_name(buf)
+        if name ~= "" and vim.bo[buf].buftype == "" then
+            local path = path_key(name)
+            if roots[path] or vim.iter(vim.fs.parents(path)):any(function(dir) return roots[dir] end) then
+                session.deleted[buf] = name
+            end
+        end
     end
+    return true
+end
+
+local function rename_targets(old, new)
+    local key = path_key
     old, new = vim.fs.normalize(old), vim.fs.normalize(new)
     local prefix = key(old) .. "/"
     local targets, occupied = {}, {}

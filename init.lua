@@ -127,6 +127,9 @@ vim.opt.showtabline = 0
 
 vim.keymap.set("n", "<leader>w", "<C-w>w")
 vim.keymap.set("n", "<leader><leader>", "<cmd>b#<CR>")
+vim.keymap.set('t', '<Esc><Esc>', [[<C-\><C-n>]], {
+    desc = 'Exit terminal mode'
+})
 
 -- Language support and editing plugins ------------------------------------
 -- Completion must load before LSP capabilities are configured.
