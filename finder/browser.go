@@ -73,6 +73,9 @@ type undoAction struct {
 }
 
 type browserView struct {
+	listPane      pane
+	mouseSelected bool
+
 	editor        editor
 	cwd, dir      string
 	parent        []dirEntry
@@ -152,6 +155,7 @@ func (b *browserView) openDir(dir, reveal string, fallback int) error {
 	}
 	entries = b.withoutCutEntries(dir, entries)
 	b.dir, b.entries = dir, entries
+	b.mouseSelected = false
 	b.index = min(fallback, max(0, len(entries)-1))
 	if i := slices.IndexFunc(entries, func(e dirEntry) bool { return e.name == filepath.Base(reveal) }); reveal != "" && i >= 0 {
 		b.index = i
@@ -181,9 +185,20 @@ func (b *browserView) current() (dirEntry, string) {
 
 func (b *browserView) report(err error) { b.status = errorLine(err) }
 
+type pane struct {
+	left, right, rows, start int
+}
+
+func (p pane) hit(x, y, count int) (int, bool) {
+	i := p.start + y - 1
+	return i, x >= p.left && x < p.right && y >= 1 && y <= p.rows && i < count
+}
+
 func (b *browserView) draw(s tcell.Screen) {
 	width, height := s.Size()
 	if height < 2 {
+		b.listPane = pane{}
+		b.mouseSelected = false
 		return
 	}
 	printLine(s, 0, 0, width, normal, b.dir)
@@ -214,6 +229,11 @@ func (b *browserView) draw(s tcell.Screen) {
 		count++
 	}
 	start := topRow(focus, count, rows)
+	// Keep the clicked row under the pointer for the next click.
+	if b.mouseSelected && b.listPane.rows == rows {
+		start = b.listPane.start
+	}
+	b.listPane = pane{parentWidth, parentWidth + listWidth - 1, rows, start}
 	for row := 0; row < rows && row+start < count; row++ {
 		i := start + row
 		if i == insert || (i == b.index && b.prompt == "rename") {
@@ -363,7 +383,40 @@ func (b *browserView) event(event tcell.Event) (bool, error) {
 	return done, err
 }
 
+func (b *browserView) mouse(m *tcell.EventMouse) (bool, error) {
+	if b.prompt != "" || m.Buttons() == tcell.ButtonNone {
+		return false, nil
+	}
+	b.prefix, b.quickFind, b.status = 0, false, ""
+	selected := b.mouseSelected
+	b.mouseSelected = false
+	switch m.Buttons() {
+	case tcell.WheelUp:
+		b.move(-1)
+	case tcell.WheelDown:
+		b.move(1)
+	case tcell.ButtonSecondary:
+		return false, b.openDir(filepath.Dir(b.dir), b.dir, 0)
+	case tcell.ButtonPrimary:
+		x, y := m.Position()
+		if x >= 0 && x < b.listPane.left-1 && y >= 1 && y <= b.listPane.rows {
+			return false, b.openDir(filepath.Dir(b.dir), b.dir, 0)
+		}
+		if i, ok := b.listPane.hit(x, y, len(b.entries)); ok {
+			if selected && i == b.index {
+				return b.openEntry(b.current())
+			}
+			b.index, b.mouseSelected = i, true
+		}
+	}
+	return false, nil
+}
+
 func (b *browserView) handleEvent(event tcell.Event) (bool, error) {
+	if m, ok := event.(*tcell.EventMouse); ok {
+		return b.mouse(m)
+	}
+	b.mouseSelected = false
 	key, ok := event.(*tcell.EventKey)
 	if !ok {
 		return false, nil

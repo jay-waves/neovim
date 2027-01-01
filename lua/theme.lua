@@ -103,7 +103,11 @@ end
 local function setup_statusline()
     vim.o.laststatus = 3
     vim.o.showmode = false
-    vim.o.statusline = " %#StatusLineMode#%{mode()}%*  %<%f%( %m%r%) (%{len(filter(getbufinfo(), 'v:val.listed'))})%= %y  %l:%v  %p%% "
+    function _G.OpenFinderFromStatusline(_, clicks, button)
+        if button == "l" and clicks == 1 then vim.cmd.Explore() end
+    end
+    vim.o.statusline = " %#StatusLineMode#%{mode()}%*  %<%@v:lua.OpenFinderFromStatusline@%f%T"
+        .. "%( %m%r%) (%{len(filter(getbufinfo(), 'v:val.listed'))})%= %y  %l:%v  %p%% "
     local group = api.nvim_create_augroup("PersonalStatusline", { clear = true })
     local function redraw()
         vim.schedule(function() vim.cmd.redrawstatus() end)
